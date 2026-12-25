@@ -4,4 +4,5 @@ httpx==0.28.1
 beautifulsoup4==4.13.4
 ddgs>=9,<10
 chromadb==1.0.12
+tokenizers<0.23  # chromadb 1.0.12 breaks with tokenizers 1.x
 pydantic==2.11.7
