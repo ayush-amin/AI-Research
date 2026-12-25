@@ -1,46 +1,49 @@
 # AI-Research
 
-Local-first multi-agent research system built on:
+Ask one question, get a report that cites its sources and says how much to trust it.
 
-- Go API server in `app/backend`
-- Python orchestration service in `app/ai`
-- Redis for session and event state
-- PostgreSQL for backend infrastructure
-- Chroma for local vector memory
-- Ollama for local model inference
+AI-Research is a multi-agent research system that runs on a local model. A Go API handles sessions and live progress, and a Python service runs the agents. It is currently tuned for questions about AI in healthcare.
 
-## Architecture
+## How it works
 
-```text
-Client
-  -> Go backend (`app/backend`)
-  -> Redis session store + SSE
-  -> Python AI service (`app/ai`)
-  -> Ollama + Chroma + web/RAG tools
+```mermaid
+flowchart LR
+    Client -->|POST /research| API[Go API]
+    API -->|SSE progress| Client
+    API <--> Redis[(Redis<br/>sessions + events)]
+    API -->|NDJSON stream| Planner
+
+    subgraph AI[Python agent service]
+        Planner --> Search[Search agent]
+        Planner --> RAG[RAG agent]
+        Search --> Summarizer
+        RAG --> Summarizer
+        Summarizer --> Validator
+        Validator --> Formatter
+    end
+
+    Planner -.-> Ollama[Ollama<br/>local model]
+    Search -.-> Web[Web search]
+    RAG -.-> Chroma[(ChromaDB)]
 ```
 
-The public API is asynchronous:
+| Agent | What it does |
+| --- | --- |
+| Planner | Asks the local model for steps, search queries and focus areas |
+| Search | Finds web pages, filters weak or off-topic sources, and scores the rest |
+| RAG | Retrieves matching passages from local documents in ChromaDB |
+| Summarizer | Groups evidence by focus area and picks the strongest sentences |
+| Validator | Flags thinly sourced sections and lowers the confidence score |
+| Formatter | Builds the final report with deduplicated sources |
 
-1. `POST /api/v1/research` creates a session and starts orchestration.
-2. Go consumes streamed NDJSON events from Python and stores them in Redis.
-3. `GET /api/v1/research/:sessionId/stream` replays events over SSE.
-4. `GET /api/v1/research/:sessionId` returns the latest session state and final report.
+## Design choices
 
-## Repo Layout
+- **Search and retrieval run at the same time**, so a slow web search does not hold up local lookups.
+- **The run survives a bad model response.** If the local model is down or returns invalid JSON, the planner uses a default plan and says so in the event stream.
+- **Weak evidence is reported, not hidden.** A run with fewer than three sources, or fewer than two from the web, ends as `partial` instead of `completed`. Without any web source, confidence is capped at 0.4.
+- **Progress is replayable.** Events are stored in Redis, so a client that connects late still gets the whole run.
 
-```text
-AI-Research/
-├── app/
-│   ├── backend/
-│   ├── ai/
-│   └── frontend/
-├── packages/
-│   ├── openapi/
-│   └── zod/
-└── docker-compose.yml
-```
-
-## Local Run
+## Run it locally
 
 1. Make sure Ollama is available and pull a model that exists locally.
    Example: `ollama pull qwen2.5:3b`
@@ -76,9 +79,37 @@ curl -N http://localhost:8080/api/v1/research/<session-id>/stream
 curl http://localhost:8080/api/v1/research/<session-id>
 ```
 
-## Current MVP Behavior
+## API
 
-- Planner, search, RAG, summarizer, validator, and formatter run inside the Python service.
-- Search is best-effort and can fall back to local RAG evidence.
-- Chroma seeds from `app/ai/data` when its collection is empty.
-- Frontend is intentionally deferred for this milestone.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/research` | Create a session and start the run |
+| `GET` | `/api/v1/research/:sessionId` | Latest state and final report |
+| `GET` | `/api/v1/research/:sessionId/stream` | Live progress over SSE |
+
+## Tests
+
+```bash
+cd app/ai && pip install -r requirements-dev.txt && pytest
+cd app/backend && go test ./...
+```
+
+The tests need no model, Redis server or network access.
+
+## Limits
+
+- The model is only used for planning. Summaries are built by selecting sentences from the sources, not by generating text.
+- The web filter favors healthcare and AI sources, so other topics return few results.
+- There is no frontend yet.
+
+## Repo layout
+
+```text
+app/backend/   Go API server
+app/ai/        Python agent service
+packages/      Shared Zod schemas and OpenAPI contracts
+```
+
+## License
+
+[MIT](LICENSE)
