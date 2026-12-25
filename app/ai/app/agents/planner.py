@@ -37,7 +37,7 @@ class PlannerAgent:
         data = result.data
         return PlannerRunResult(
             output=PlannerOutput(
-                steps=[PlanStep(**step) for step in data.get("steps", fallback["steps"])],
+                steps=[self._to_step(step) for step in data.get("steps", fallback["steps"])],
                 search_queries=data.get("search_queries", fallback["search_queries"]),
                 focus_areas=data.get("focus_areas", fallback["focus_areas"]),
             ),
@@ -45,3 +45,10 @@ class PlannerAgent:
             error=result.error,
             model=result.model,
         )
+
+    @staticmethod
+    def _to_step(step: object) -> PlanStep:
+        # Local models often return plain strings, or objects with other key names.
+        if isinstance(step, dict):
+            return PlanStep(step=str(step.get("step") or next(iter(step.values()), "")))
+        return PlanStep(step=str(step))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Iterable, List
 from urllib.parse import urlparse
@@ -57,11 +58,16 @@ REQUIRED_TOPIC_TERMS = {
 }
 
 
+def _ddgs_text(query: str, max_results: int) -> list[dict]:
+    with DDGS() as ddgs:
+        return list(ddgs.text(query, max_results=max_results))
+
+
 async def search_web(query: str, limit: int = 5) -> List[EvidenceItem]:
     items: List[EvidenceItem] = []
     try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=limit * 3))
+        # DDGS is synchronous; run it in a thread so it does not block the event loop.
+        results = await asyncio.to_thread(_ddgs_text, query, limit * 3)
     except Exception:
         results = []
 

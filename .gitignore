@@ -56,3 +56,7 @@ tsconfig.tsbuildinfo
 .env
 .turbo
 .vscode
+# Python
+__pycache__/
+.pytest_cache/
+.chroma/
